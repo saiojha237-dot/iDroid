@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Fork APK builder for saiojha237-dot/iDroid (ubuntu-24.04 only).
+# Upstream apk.yml requires a private `xcode-27` Mac runner and `ANDROID_KEYSTORE` secret.
+# Because this fork only changes kernel/, gpu/host/, and app/ (no guest/, gpu/bundle/, or
+# gpu/patches/ edits), this workflow reuses the unmodified prebuilt iOS guest assets and
+# Mesa/reims-vgpu libraries from the exact matching upstream beta APK (ca32bf5), rebuilds
+# ikernel, gpu-host, fwprep, and the Android APK from source with our 3-4 GB optimizations,
+# signs with a temporary keystore, and uploads the APK to the GitHub Release page.
+name: Low-RAM APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach the APK to"
+        required: true
+        default: "v0.15.1-lowram"
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: 30.0.16248370
+  UPSTREAM_BETA_APK_URL: "https://github.com/tiann/iDroid/releases/download/beta/iDroid-beta.apk"
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Android NDK, platform, and ninja
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;$NDK_VERSION" >/dev/null
+          test -d "$NDK"
+          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
+          JAR="$ANDROID_HOME/platforms/android-37.0/android.jar"
+          [ -f "$JAR" ] || yes | "$SDKMANAGER" "platforms;android-37.0" >/dev/null
+          test -f "$JAR"
+          command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+
+      - name: Extract unmodified guest assets and GPU libs from upstream beta APK (ca32bf5)
+        run: |
+          mkdir -p "$RUNNER_TEMP/upk"
+          curl -fSL "$UPSTREAM_BETA_APK_URL" -o "$RUNNER_TEMP/upstream.apk"
+          unzip -q "$RUNNER_TEMP/upstream.apk" -d "$RUNNER_TEMP/upk"
+          U="$RUNNER_TEMP/upk"
+
+          # iOS/tvOS/watchOS/macOS guest binaries and Metal bundles (unchanged in this fork).
+          mkdir -p build/gpu/bundle build/gpu/bundle-watch build/gpu/bundle-mac
+          cp -R "$U/assets/gpu/reims-graphics.bundle" build/gpu/bundle/
+          cp -R "$U/assets/gpu-watch/reims-graphics.bundle" build/gpu/bundle-watch/
+          cp -R "$U/assets/gpu-mac/reims-graphics.bundle" build/gpu/bundle-mac/
+
+          mkdir -p build/camera build/guest-airplay build/guest-audio build/guest-audio-mac \
+                   build/guest-gamepad build/guest-daemon build/guest-installer \
+                   build/guest-hooks/ios build/guest-hooks/tvos \
+                   build/guest-stopwatch/native-clock-phone build/guest-stopwatch/native-clock-watch \
+                   build/guest-dns build/guest-location
+
+          cp "$U/assets/camera/ISP.mediacapture" build/camera/
+          cp "$U/assets/daemons/idroid-camera-zoom.dylib" build/camera/
+          cp "$U/assets/airplay/H264H7.videoencoder" build/guest-airplay/
+          cp -R "$U/assets/audio/iDroidAudio.driver" build/guest-audio/
+          cp -R "$U/assets/audio-mac/iDroidAudio.driver" build/guest-audio-mac/
+          cp -R "$U/assets/gamepad/GamepadOutput.plugin" build/guest-gamepad/
+          cp "$U/assets/daemons/idroid-daemon" build/guest-daemon/idroid-daemon
+          cp "$U/assets/daemons-tv/idroid-daemon" build/guest-daemon/idroid-daemon-tvos
+          cp "$U/assets/daemons/idroid-map-snapshot.dylib" \
+             "$U/assets/daemons/idroid-sensors.dylib" \
+             "$U/assets/daemons/idroid-airdrop.dylib" \
+             "$U/assets/daemons/idroid-status-bar.dylib" build/guest-installer/
+          cp "$U/assets/daemons-mac/idroid-mac-input" build/guest-installer/
+          cp -R "$U/assets/share" build/guest-installer/
+          cp "$U/assets/daemons-mac/idroid-dns" build/guest-dns/
+          cp "$U/assets/daemons-mac/idroid-location" build/guest-location/
+          cp "$U/assets/hooks-ios/launchdhook-idroid.dylib" "$U/assets/hooks-ios/SystemHook-idroid.dylib" build/guest-hooks/ios/
+          cp "$U/assets/hooks-tvos/launchdhook-idroid.dylib" "$U/assets/hooks-tvos/SystemHook-idroid.dylib" build/guest-hooks/tvos/
+          cp "$U/assets/native-clock-phone/idroid-stopwatch.dylib" build/guest-stopwatch/native-clock-phone/
+          cp "$U/assets/native-clock-watch/idroid-stopwatch.dylib" build/guest-stopwatch/native-clock-watch/
+
+          # Ensure executable modes on guest binaries/dylibs.
+          chmod -R a+rX build/camera build/guest-* build/gpu/bundle*
+
+          # Unmodified prebuilt reims-vgpu library & Vulkan drivers from exact parent commit.
+          mkdir -p build/gpu/dist/lib build/gpu/dist/bin build/gpu/dist/include build/gpu/driver
+          cp "$U/lib/arm64-v8a/libreims_vgpu.so" build/gpu/dist/lib/
+          cp "$U/lib/arm64-v8a/libreims_vgpu_compile.so" build/gpu/dist/bin/reims-vgpu-compile
+          cp "$U/lib/arm64-v8a/libidroid_vulkan.so" \
+             "$U/lib/arm64-v8a/libvulkan_freedreno.so" \
+             "$U/lib/arm64-v8a/libvulkan_panfrost.so" build/gpu/driver/
+          cp "$U/assets/NOTICES.txt" build/gpu/driver/LICENSES.txt
+          echo "== Prebuilt libreims_vgpu.so and bundled drivers from upstream beta ca32bf5 (see NOTICES below)" > build/gpu/dist/LICENSES.txt
+
+      - name: Fetch reims-vgpu headers for gpu-host compilation
+        run: |
+          scripts/gpu-sources.sh reims-vgpu
+          cp work/src/reims-vgpu/crates/reims-vgpu-c/include/reims_vgpu.h build/gpu/dist/include/
+
+      - name: Build optimized ikernel from source
+        run: scripts/build.sh
+
+      - name: Build optimized gpu-host from source
+        run: scripts/build-gpu.sh host
+
+      - name: Build and verify Low-RAM APK
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          VERSION_NAME="${TAG#v}" scripts/build-apk.sh | tee build/apk.log
+          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+          unzip -l build/apk/idroid.apk > build/apk-contents.txt
+          for lib in libikernel.so libgpuhost.so libfwprep.so libidroid_vulkan.so libvulkan_freedreno.so libvulkan_panfrost.so libreims_vgpu.so libreims_vgpu_compile.so; do
+            grep -q "lib/arm64-v8a/$lib\$" build/apk-contents.txt ||
+              { echo "::error::APK has no lib/arm64-v8a/$lib"; exit 1; }
+          done
+          mkdir -p out
+          NAME="iDroid-${TAG}"
+          cp build/apk/idroid.apk "out/${NAME}.apk"
+          (cd out && sha256sum "${NAME}.apk" | tee "${NAME}.apk.sha256")
+          ls -lh out/
+
+      - name: Run DeviceTier and PhoneDisplay unit tests
+        run: |
+          CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
+          mkdir -p build/lowram-tests
+          javac --release 8 -Xlint:-options -cp "$CP" -d build/lowram-tests \
+            tests/android/DeviceTierTest.java tests/android/PhoneDisplayTest.java
+          java -cp "build/lowram-tests:$CP" dev.idroid.panel.DeviceTierTest
+          java -cp "build/lowram-tests:$CP" dev.idroid.panel.PhoneDisplayTest
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-${{ github.event.inputs.release_tag }}
+          path: out/
+          if-no-files-found: error
+
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/*.apk out/*.sha256 --clobber
+          else
+            gh release create "$TAG" out/*.apk out/*.sha256 \
+              --title "Low-RAM Fork $TAG (Experimental 3–4 GB)" \
+              --notes "Experimental 3–4 GB low-memory fork of https://github.com/tiann/iDroid (all credit to founder weishu / @tiann)."
+          fi
