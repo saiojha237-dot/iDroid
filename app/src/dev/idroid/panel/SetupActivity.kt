@@ -620,7 +620,7 @@ class SetupActivity : ScreenActivity() {
         if (!seen.staging) return null
         return RowItem(getString(R.string.staging_clean), icon = Tile(Signs.Trash, Hue.Slate), action = true) {
             overlay.alert(
-                getString(R.string.staging_title, device.name), words(R.string.staging_detail),
+                getString(R.string.staging_title, device.title()), words(R.string.staging_detail),
                 AlertButton(getString(android.R.string.cancel)),
                 AlertButton(getString(R.string.staging_clean)) {
                     if (device == Device.current(this) && !DownloadService.running()) DownloadService.clean(this, device)

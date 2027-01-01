@@ -26,7 +26,7 @@ internal class DevicePage(a: SettingsActivity) : SettingsPage(a) {
         val here = now.installed(a)
         add(Section(all.map { d ->
             RowItem(
-                d.name,
+                d.title(),
                 "${d.system} ${d.version} · " + if (d.installed(a)) text(R.string.welcome_installed)
                     else a.getString(R.string.welcome_download, Setup.bytes(d.downloadTotal())),
                 icon = d.tile(), selected = d == now, keywords = "switch 切换",

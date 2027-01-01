@@ -204,6 +204,11 @@ enum Device {
         return this != PHONE_18;
     }
 
+    /** What the device is called beside the others: two are the same iPhone. */
+    String title() {
+        return latest() ? name : name + " (" + system + " " + version + ")";
+    }
+
     /** Whether the device runs tvOS, as an Apple TV and a HomeView do. */
     boolean tvos() {
         return this == TV || this == HOMEVIEW;
