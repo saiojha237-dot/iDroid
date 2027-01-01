@@ -221,8 +221,8 @@ final class Kernel {
         cmd.add("--torch-socket");
         cmd.add(TorchLink.socketPath(c).getPath());
         // Let iOS own its Bluetooth switch even before Android grants radio access.
-        boolean bluetooth = device.iphone() && !safe && BluetoothLink.supported(c);
-        boolean regularPhone = bluetooth && device.latest() && android.os.Build.VERSION.SDK_INT >= 36 && program.isEmpty();
+        boolean bluetooth = BluetoothLink.guest(device) && !safe && BluetoothLink.supported(c);
+        boolean regularPhone = bluetooth && android.os.Build.VERSION.SDK_INT >= 36 && program.isEmpty();
         CarPlay.configure(c, regularPhone && carPlay == BootStats.CarPlayMode.DISPLAY);
         if (bluetooth) {
             cmd.add("--bluetooth-socket");

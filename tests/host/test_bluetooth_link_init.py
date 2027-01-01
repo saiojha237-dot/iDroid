@@ -326,6 +326,7 @@ enum Device {
     static Device current(Context c) { return PHONE; }
     File home(Context c) { return c.getFilesDir(); }
     boolean iphone() { return this == PHONE; }
+    boolean latest() { return true; }
 }
 """,
 }
