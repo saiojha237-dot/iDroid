@@ -562,6 +562,14 @@ public class GpuDriverTest {
             throw new AssertionError("small-floor GPU still caps Mac Auto refresh");
         if (!Gpu.capsAutoRefreshTo60(Device.MAC, systemFull, ram6g, 1440, false))
             throw new AssertionError("<= 6.5 GiB RAM still caps Mac Auto refresh");
+        if (!Gpu.capsAutoRefreshTo30(Device.PHONE, ram8g, true))
+            throw new AssertionError("budget CPU phone caps Auto refresh to 30 Hz");
+        if (!Gpu.capsAutoRefreshTo30(Device.PHONE, 2_900_000_000L, false))
+            throw new AssertionError("3 GB ultra-low-RAM phone caps Auto refresh to 30 Hz");
+        if (Gpu.capsAutoRefreshTo30(Device.PHONE, ram6g, false))
+            throw new AssertionError("6 GB non-budget phone keeps 60 Hz Auto cap");
+        if (Gpu.capsAutoRefreshTo30(Device.MAC, 2_900_000_000L, true))
+            throw new AssertionError("non-phone guest keeps its own refresh policy");
         // Remembered small-floor check accepts both "small" and "adapt" (which also runs small=true).
         String stamp = "install fingerprint AUTO";
         if (!Gpu.isRememberedSmallFloor(Arrays.asList("system", stamp, "small"), stamp))

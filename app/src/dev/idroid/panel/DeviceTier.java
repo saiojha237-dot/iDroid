@@ -36,6 +36,9 @@ final class DeviceTier {
     /** Minimum peak clock (kHz) for an all-big/4+-big Armv9 cluster without a prime X-core
      *  (e.g. Dimensity 8300 at 3.35 GHz / 8400 at 3.25 GHz) to stay in the high tier. */
     static final long ARMV9_HIGH_CLOCK_KHZ = 3_100_000L;
+    /** Peak clock ceiling (kHz) for mid/low CPUs treated as budget tier (30 Hz / 320 pt Auto).
+     *  Covers Snapdragon 680/685 (2.4 GHz), 695 (2.2 GHz), Helio G99 (2.2 GHz), Unisoc T616 (2.0 GHz). */
+    static final long BUDGET_CPU_PEAK_CLOCK_KHZ = 2_450_000L;
 
     private static final long IMPL_ARM = 0x41;
     private static final long IMPL_HISILICON = 0x48;
@@ -146,6 +149,59 @@ final class DeviceTier {
         if (parsedCores == 0 || hasUnknownCore) return false;
         if (armv9BigCores >= 4 && (peakFreqKhz <= 0 || peakFreqKhz >= ARMV9_HIGH_CLOCK_KHZ)) return false;
         return true;
+    }
+
+    /**
+     * Whether this device uses a budget / older SoC (e.g. Snapdragon 680/685/695, Helio G85/G99,
+     * Unisoc T606/T616, Exynos 9611) where 30 Hz + 320 pt Auto defaults keep frame pacing steady
+     * and reduce thermal throttling. Unreadable or unrecognized CPUs stay false.
+     */
+    static boolean isBudgetCpu() {
+        String cpuinfo = readText("/proc/cpuinfo");
+        if (cpuinfo == null || cpuinfo.isEmpty()) return false;
+        return isBudgetCpu(cpuinfo, readPeakCpuFreqKhz());
+    }
+
+    static boolean isBudgetCpu(String cpuinfo, long peakFreqKhz) {
+        if (!isMidLowCpu(cpuinfo, peakFreqKhz)) return false;
+        boolean allLegacy = true;
+        int parsedCores = 0;
+        long implementer = -1;
+        for (String raw : cpuinfo.split("\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("processor")) {
+                implementer = -1;
+            } else if (line.startsWith("CPU implementer")) {
+                implementer = hexValue(line);
+            } else if (implementer >= 0 && line.startsWith("CPU part")) {
+                long part = hexValue(line);
+                if (part < 0) continue;
+                parsedCores++;
+                if (isArmv9Big(implementer, part) || !isLegacyBudgetCore(implementer, part)) {
+                    allLegacy = false;
+                }
+            }
+        }
+        if (parsedCores == 0) return false;
+        if (allLegacy) return true;
+        return peakFreqKhz > 0 && peakFreqKhz <= BUDGET_CPU_PEAK_CLOCK_KHZ;
+    }
+
+    private static boolean isLegacyBudgetCore(long impl, long part) {
+        if (impl == IMPL_ARM) {
+            // Older/budget Arm cores: Cortex-A53/A55/A57/A72/A73/A75/A76/A76AE (<= 0xd0e)
+            // plus little efficiency cores A510/A520/C1-Nano.
+            return part <= 0xd0b
+                    || part == 0xd0e   // Cortex-A76AE
+                    || part == 0xd46   // Cortex-A510
+                    || part == 0xd80   // Cortex-A520
+                    || part == 0xd8a;  // Arm C1-Nano
+        }
+        if (impl == IMPL_QUALCOMM) {
+            // Legacy Kryo 2xx/3xx (Snapdragon 660/662/665/680/685/710/670).
+            return part >= 0x800 && part <= 0x803;
+        }
+        return false;
     }
 
     private static boolean isFlagshipPrime(long impl, long part) {

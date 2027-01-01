@@ -48,10 +48,10 @@ final class Setup {
         return storageNeededWhole(c) - FirmwareDownload.total(c);
     }
 
-    /** The processor's features ikernel needs (README): LSE atomics. */
-    private static final String[] CPU_REQUIRED = {"atomics"};
-    /** Those it can do without: rewritten in the shared cache, the rest done in software. */
-    private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg", "sha3"};
+    /** Processor features with no software fallback (all checked features can be rewritten/emulated). */
+    private static final String[] CPU_REQUIRED = {};
+    /** Features iDroid rewrites in the shared cache or emulates in software (slower than hardware). */
+    private static final String[] CPU_EMULATED = {"atomics", "lrcpc", "jscvt", "paca", "pacg", "sha3"};
 
     private Setup() { }
 
@@ -107,11 +107,18 @@ final class Setup {
         final String emulated;
         /** Whether key control is needed. Null if the CPU features could not be read. */
         final Boolean pauth;
+        /** Whether hardware FP16 (fphp) is missing (e.g. ARMv8.0 Cortex-A73/A53 such as SD 680). */
+        final boolean missingFp16;
 
         CpuCheck(String missingRequired, String emulated, Boolean pauth) {
+            this(missingRequired, emulated, pauth, false);
+        }
+
+        CpuCheck(String missingRequired, String emulated, Boolean pauth, boolean missingFp16) {
             this.missingRequired = missingRequired;
             this.emulated = emulated;
             this.pauth = pauth;
+            this.missingFp16 = missingFp16;
         }
     }
 
@@ -131,7 +138,7 @@ final class Setup {
         }
         if (have.isEmpty()) return new CpuCheck(null, null, null);
         return new CpuCheck(missingFeatures(have, CPU_REQUIRED), missingFeatures(have, CPU_EMULATED),
-                have.contains("paca"));
+                have.contains("paca"), !have.contains("fphp"));
     }
 
     private static String missingFeatures(List<String> have, String[] features) {

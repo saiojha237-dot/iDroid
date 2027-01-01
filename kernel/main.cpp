@@ -7,8 +7,13 @@
 #include <dirent.h>
 #include <signal.h>
 #include <ucontext.h>
+#include <sys/auxv.h>
 #include <sys/stat.h>
+#include <sys/sysinfo.h>
 #include <unistd.h>
+#if defined(__aarch64__)
+#include <asm/hwcap.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -303,7 +308,18 @@ int main(int argc, char** argv) {
   threads::qos_nice_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
-  if (!spin_given && identity::phone()) shm::g_spin_cap_us = std::min(shm::g_spin_cap_us, shm::kPhoneSpinCapUs);
+  if (!spin_given && identity::phone()) {
+    bool budget_cpu = false;
+#if defined(__aarch64__)
+    const unsigned long hw = getauxval(AT_HWCAP);
+    budget_cpu = !(hw & HWCAP_ATOMICS) || !(hw & HWCAP_FPHP) ||
+                 !(hw & HWCAP_JSCVT) || !(hw & HWCAP_LRCPC);
+#endif
+    struct sysinfo si {};
+    const uint64_t total_ram = sysinfo(&si) == 0 ? static_cast<uint64_t>(si.totalram) * si.mem_unit : 0;
+    const int online_cpus = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
+    shm::g_spin_cap_us = std::min(shm::g_spin_cap_us, shm::phone_spin_cap_us(budget_cpu, online_cpus, total_ram));
+  }
   path::g_path_of_id = trap::path_of_id;
   if (bluetooth::socket_path) {
     // Keep the idle VM fallback for other roots or a developer's own transport.

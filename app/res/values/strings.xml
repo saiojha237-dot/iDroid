@@ -26,6 +26,7 @@
     <string name="device_cpu">Processor</string>
     <string name="device_cpu_ok">Has the instructions iOS uses</string>
     <string name="device_cpu_emulated">Without %1$s: done in software. iOS may start more slowly.</string>
+    <string name="device_cpu_emulated_no_fp16">Without %1$s (software/rewritten). Hardware FP16 is also missing (e.g. Snapdragon 680/685), so some iOS binaries may crash.</string>
     <string name="device_cpu_bad">Missing: %1$s. iOS cannot run on this processor.</string>
     <string name="device_cpu_not64">Not a 64-bit ARM processor. iOS cannot run on it.</string>
     <string name="device_kernel">Linux kernel</string>

@@ -130,14 +130,15 @@ jobs:
           (cd out && sha256sum "${NAME}.apk" | tee "${NAME}.apk.sha256")
           ls -lh out/
 
-      - name: Run DeviceTier and PhoneDisplay unit tests
+      - name: Run DeviceTier, PhoneDisplay, and GpuDriver unit tests
         run: |
           CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
           mkdir -p build/lowram-tests
           javac --release 8 -Xlint:-options -cp "$CP" -d build/lowram-tests \
-            tests/android/DeviceTierTest.java tests/android/PhoneDisplayTest.java
+            tests/android/DeviceTierTest.java tests/android/PhoneDisplayTest.java tests/android/GpuDriverTest.java
           java -cp "build/lowram-tests:$CP" dev.idroid.panel.DeviceTierTest
           java -cp "build/lowram-tests:$CP" dev.idroid.panel.PhoneDisplayTest
+          java -cp "build/lowram-tests:$CP" dev.idroid.panel.GpuDriverTest
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7

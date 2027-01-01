@@ -257,13 +257,15 @@ enum Device {
         boolean immersive = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE)
                 .getBoolean(PhoneDisplay.IMMERSIVE, false);
         long totalMem = Setup.totalMemory(c);
+        boolean midLowCpu = DeviceTier.isMidLowCpu();
+        boolean budgetCpu = DeviceTier.isBudgetCpu();
         boolean prefer2x = quality == PhoneDisplay.AUTO
                 && ((power != null && power.isPowerSaveMode())
                         || DeviceTier.preferLightDisplay(totalMem, shortSide,
-                                Gpu.rememberedSmallFloor(c), DeviceTier.isMidLowCpu()));
-        boolean ultraLowRam = DeviceTier.isUltraLowRam(totalMem);
+                                Gpu.rememberedSmallFloor(c), midLowCpu));
+        boolean compactAuto = DeviceTier.isUltraLowRam(totalMem) || budgetCpu;
         return new PhoneDisplay(points, quality, prefer2x,
-                shortSide, longSide, navigation, immersive, ultraLowRam);
+                shortSide, longSide, navigation, immersive, compactAuto);
     }
 
     /** Whether Immersive does something on this screen, or is on and may be turned off. */

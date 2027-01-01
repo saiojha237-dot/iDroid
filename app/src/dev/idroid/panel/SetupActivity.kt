@@ -542,16 +542,18 @@ class SetupActivity : ScreenActivity() {
     private fun processor(): RowItem {
         val missing = cpu.missingRequired
         val emulated = cpu.emulated
+        val warn = emulated != null || cpu.missingFp16
         return RowItem(
             getString(R.string.device_cpu),
             when {
                 missing == "" -> words(R.string.device_cpu_not64)
                 missing != null -> words(R.string.device_cpu_bad, missing)
+                cpu.missingFp16 -> words(R.string.device_cpu_emulated_no_fp16, emulated ?: "fphp")
                 emulated != null -> words(R.string.device_cpu_emulated, emulated)
                 else -> words(R.string.device_cpu_ok)
             },
             icon = Tile(Signs.Processor, Hue.Blue),
-            mark = if (missing != null) Mark.FAILED else if (emulated != null) Mark.WARNING else Mark.OK,
+            mark = if (missing != null) Mark.FAILED else if (warn) Mark.WARNING else Mark.OK,
         )
     }
 

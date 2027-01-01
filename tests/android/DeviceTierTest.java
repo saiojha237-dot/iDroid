@@ -145,5 +145,27 @@ public final class DeviceTierTest {
             throw new AssertionError("6 GB device must be supported, not experimental");
         if (!DeviceTier.memoryAllowed(0) || DeviceTier.memoryExperimental(0))
             throw new AssertionError("unknown RAM stays allowed and not experimental");
+
+        // Budget CPU tier (30 Hz + 320 pt Auto defaults for SD 680/695, Helio G99, Unisoc T616).
+        if (!DeviceTier.isBudgetCpu(cpuinfo("4:0x41:0xd03", "4:0x41:0xd09"), 2_400_000L))
+            throw new AssertionError("Snapdragon 680 (4xA53 + 4xA73 @ 2.4 GHz) must be budget tier");
+        if (!DeviceTier.isBudgetCpu(cpuinfo("4:0x51:0x801", "4:0x51:0x800"), 2_400_000L))
+            throw new AssertionError("Legacy Kryo 2xx (0x800/0x801) must be budget tier");
+        if (!DeviceTier.isBudgetCpu(cpuinfo("6:0x41:0xd05", "2:0x41:0xd0b"), 2_200_000L))
+            throw new AssertionError("Helio G99 / Unisoc T616 (A55 + A76) must be budget tier");
+        if (!DeviceTier.isBudgetCpu(cpuinfo("6:0x41:0xd05", "2:0x41:0xd41"), 2_200_000L))
+            throw new AssertionError("Snapdragon 695 (6xA55 + 2xA78 @ 2.2 GHz) must be budget tier");
+        if (DeviceTier.isBudgetCpu(cpuinfo("4:0x41:0xd05", "4:0x41:0xd0d"), 3_190_000L))
+            throw new AssertionError("Snapdragon 870 (A77 @ 3.19 GHz) must not be budget tier");
+        if (DeviceTier.isBudgetCpu(cpuinfo("4:0x41:0xd05", "4:0x41:0xd41"), 2_850_000L))
+            throw new AssertionError("Dimensity 8100 (A78 @ 2.85 GHz) must not be budget tier");
+        if (DeviceTier.isBudgetCpu(cpuinfo("4:0x41:0xd05", "3:0x41:0xd41", "1:0x41:0xd44"), 2_840_000L))
+            throw new AssertionError("Snapdragon 888 must not be budget tier");
+        if (DeviceTier.isBudgetCpu(cpuinfo("3:0x41:0xd46", "4:0x41:0xd4d", "1:0x41:0xd4e"), 3_200_000L))
+            throw new AssertionError("Snapdragon 8 Gen 2 must not be budget tier");
+        if (DeviceTier.isBudgetCpu("", 0L) || DeviceTier.isBudgetCpu(null, 0L))
+            throw new AssertionError("unreadable cpuinfo must stay non-budget");
+        if (DeviceTier.isBudgetCpu(cpuinfo("4:0x41:0xd80", "4:0x41:0xd99"), 2_000_000L))
+            throw new AssertionError("unknown future core must stay non-budget");
     }
 }

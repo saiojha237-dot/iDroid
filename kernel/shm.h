@@ -106,6 +106,19 @@ extern uint32_t g_spin_cap_us;
 // at 200 us. Over four minutes of use backboardd took 89-92 s of processor time at 50 and 107 s at
 // 200, with as many pictures a second.
 constexpr uint32_t kPhoneSpinCapUs = 50;
+// Budget/older SoCs (e.g. Cortex-A73/A53/A75/A55, missing LSE/FP16/JSCVT/RCpc) share tight
+// power and thermal budgets: keep spin-waits brief (10 us) or off (0 us on <= 4 cores / 3 GB RAM)
+// so idle spinning never steals cores from rendering or audio threads.
+constexpr uint32_t kBudgetPhoneSpinCapUs = 10;
+constexpr uint64_t kUltraLowRamSpinBytes = 13ULL << 28;  // 3.25 GiB
+constexpr uint32_t phone_spin_cap_us(bool is_budget_cpu, int online_cpus, uint64_t total_bytes) {
+  if (online_cpus <= 1) return 0;
+  if (is_budget_cpu) {
+    if (online_cpus <= 4 || (total_bytes > 0 && total_bytes <= kUltraLowRamSpinBytes)) return 0;
+    return kBudgetPhoneSpinCapUs;
+  }
+  return kPhoneSpinCapUs;
+}
 
 // Whether a thread's waits on one object are watched, learned from how its recent watches
 // went (as adaptive mutexes learn whether to spin). A watch is the full cap: watches cut to

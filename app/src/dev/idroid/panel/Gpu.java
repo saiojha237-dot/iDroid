@@ -913,6 +913,15 @@ final class Gpu {
                 a != null && a.small, midLowCpu);
     }
 
+    /**
+     * Whether Auto refresh caps to 30 Hz for steadier frame pacing and lower heat on budget CPUs
+     * (e.g. Snapdragon 680/695, Helio G85/G99, Unisoc T616) or 3 GB ultra-low-RAM phones.
+     * Explicit user choices in Settings (e.g. 60 Hz) still override Auto.
+     */
+    static boolean capsAutoRefreshTo30(Device device, long totalMemoryBytes, boolean budgetCpu) {
+        return device == Device.PHONE && (budgetCpu || DeviceTier.isUltraLowRam(totalMemoryBytes));
+    }
+
     private static int defaultDisplayShortSide(Context c) {
         DisplayManager dm = c.getSystemService(DisplayManager.class);
         Display d = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
@@ -938,15 +947,20 @@ final class Gpu {
         // Keep 60 Hz on mid/low-tier phones (small-floor GPUs, <= 6.5 GiB RAM, <= 720p panels,
         // or mid/low-tier CPUs) and on low-RAM/small-floor non-phone guests so high-refresh
         // panels do not saturate GPU bandwidth or swap.
+        // On budget CPUs or 3 GB phones under Auto refresh, cap to 30 Hz (33.3 ms frame budget)
+        // for steadier motion and less thermal throttling; explicit 60 Hz in Settings still wins.
         // The single visionOS framebuffer runs at the compositor's fixed 60 Hz.
+        long totalMem = Setup.totalMemory(c);
         boolean cap60 = device == Device.PHONE
-                ? capsAutoRefreshTo60(device, a, Setup.totalMemory(c),
+                ? capsAutoRefreshTo60(device, a, totalMem,
                         defaultDisplayShortSide(c), DeviceTier.isMidLowCpu())
-                : capsAutoRefreshTo60(device, a, Setup.totalMemory(c), 0, false);
+                : capsAutoRefreshTo60(device, a, totalMem, 0, false);
         float allowed = device == Device.VISION ? 60 : allowedRate(c, device, cap60);
         boolean externalTv = device == Device.TV && ExternalDisplay.pickDisplay(c) != null;
         int limit = device == Device.VISION ? 60 : RefreshMode.current(c, device, externalTv).hz;
         if (limit > 0 && allowed > limit) allowed = limit;
+        else if (limit == 0 && capsAutoRefreshTo30(device, totalMem, DeviceTier.isBudgetCpu()) && allowed > 30)
+            allowed = 30;
         if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
     }
