@@ -61,7 +61,7 @@ internal class DevicePage(a: SettingsActivity) : SettingsPage(a) {
             ),
             header = text(R.string.settings_advanced),
         ))
-        if (now == Device.PHONE && here)
+        if (now.iphone() && here)
             add(Section(listOf(action(R.string.safe_start, "crash boot 启动失败 崩溃", onClick = a::startSafely))))
         if (all.any { it.installed(a) }) add(Section(listOf(action(
             R.string.settings_delete_system, "remove uninstall storage 存储 空间", danger = true, onClick = a::deleteSystem,

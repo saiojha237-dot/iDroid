@@ -234,8 +234,8 @@ private fun SettingsActivity.confirmDeletion(d: Device) {
     val now = d == Device.current(this)
     val after = if (now) "\n\n" + getString(R.string.settings_delete_system_running, d.name) else ""
     Dialogs.danger(Dialogs.builder(this)
-        .setTitle(getString(R.string.settings_delete_system_confirm, d.system, d.name))
-        .setMessage(getString(R.string.settings_delete_system_confirm_detail, d.name) + after)
+        .setTitle(getString(R.string.settings_delete_system_confirm, "${d.system} ${d.version}", d.name))
+        .setMessage(getString(R.string.settings_delete_system_confirm_detail, "${d.system} ${d.version}") + after)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(R.string.settings_delete_system_delete) { _, _ ->
             if (SystemDeletion.running || busy()) return@setPositiveButton  // begun while this was asked
