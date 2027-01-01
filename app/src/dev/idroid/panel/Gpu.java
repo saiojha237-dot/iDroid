@@ -655,8 +655,10 @@ final class Gpu {
         if (preferSoc && !stamped) return true;
         if (stamped && "turnip".equals(record.get(0))) return true;
         // The probe only creates a device. It can still be lost drawing the first
-        // login frame. Check the previous boot's first 64 KiB before clearing it.
-        return home != null && device == Device.MAC
+        // frame (common on buggy vendor Qualcomm drivers). Check the previous boot's
+        // first 64 KiB before clearing it and auto-fallback to Turnip (Safe / No UBWC).
+        return home != null
+                && (device == Device.MAC || device == Device.PHONE || device == Device.PAD)
                 && stamped && "system".equals(record.get(0))
                 && says(new File(home, "gpu-host.log"), 0, "(rt-device-lost)");
     }

@@ -263,7 +263,10 @@ final class Kernel {
                 // Drawn on the CPU (or on a small-floor/adapter GPU fallback when quality is Auto),
                 // every pixel is lighter: the same layout at 2x has 4/9 of 3x's. --phone-display in
                 // ikernel.args still decides either.
-                lighter = Device.phoneDisplay(c, points, 2).effective(extra);
+                int lighterPoints = (points == PhoneDisplay.AUTO
+                        && (DeviceTier.isUltraLowRam(Setup.totalMemory(c)) || DeviceTier.isBudgetCpu()))
+                        ? PhoneDisplay.WIDTHS[0] : points;
+                lighter = Device.phoneDisplay(c, lighterPoints, 2).effective(extra);
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
             }
@@ -378,13 +381,12 @@ final class Kernel {
             }
         }
         if (cpuDisplay) {
-            // Drawn on the CPU there are no GPU options, --refresh included: at most ikernel's
-            // default 60, whatever the screen allows, or Settings' refresh rate where lower.
+            // Drawn on the CPU there are no GPU options, --refresh included: default Auto to 30 Hz
+            // to halve software-rendering load on potato/unsupported-GPU phones, while still honoring
+            // an explicit refresh selection in Settings (e.g. 60 Hz).
             int limited = Gpu.limitedRate(c);
-            if (limited > 0) {
-                cmd.add("--refresh");
-                cmd.add(String.valueOf(limited));
-            }
+            cmd.add("--refresh");
+            cmd.add(String.valueOf(limited > 0 ? limited : 30));
         }
         if (device.ios() && (cpuDisplay || gpu.contains("backboardd"))) {
             // Drawn on the CPU, going Home from an app can abort backboardd ("found !=

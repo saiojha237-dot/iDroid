@@ -662,7 +662,7 @@ public class GpuDriverTest {
             Files.write(log.toPath(), Arrays.asList("reims-vgpu: device lost (rt-device-lost)"));
             if (!Gpu.preferTurnip(home, "current", Device.MAC)) throw new AssertionError("lost GPU");
             if (Gpu.preferTurnip(home, "new", Device.MAC)) throw new AssertionError("update");
-            if (Gpu.preferTurnip(home, "current", Device.PHONE)) throw new AssertionError("phone");
+            if (!Gpu.preferTurnip(home, "current", Device.PHONE)) throw new AssertionError("lost phone GPU falls back to Turnip");
             Files.write(driver.toPath(), Arrays.asList("turnip", "current"));
             if (!Gpu.preferTurnip(home, "current", Device.PHONE)) throw new AssertionError("remembered");
             Files.write(driver.toPath(), Arrays.asList("turnip", "current", "small"));
