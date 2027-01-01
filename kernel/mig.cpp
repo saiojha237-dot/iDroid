@@ -749,11 +749,23 @@ uint32_t host_statistics(int32_t flavor, int32_t* out, uint32_t cap) {
   }
 }
 
+constexpr uint64_t kUltraLowRamBytes = 13ULL << 28;  // 3.25 GiB (3 GB phones)
+
+uint64_t task_limit_bytes_for_ram(uint64_t total_bytes) {
+  if (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) {
+    // Avoid advertising a 1.5 GiB per-process Jetsam budget on 3 GB phones (~2.6-2.9 GiB).
+    return std::max<uint64_t>(total_bytes / 3, 512ull << 20);
+  }
+  return std::max<uint64_t>(total_bytes / 2, 1536ull << 20);
+}
+
 uint64_t limit_bytes_remaining_for_rss(uint64_t rss) {
   const uint64_t limit = task_limit_bytes();
   uint64_t remaining = limit > rss ? limit - rss : 0;
+  const uint64_t total = memsize();
+  const bool ultra_low = total > 0 && total <= kUltraLowRamBytes;
   const auto pressure = proc::memory_pressure();
-  if (pressure.incomplete || pressure.level < 25) {
+  if (ultra_low || pressure.incomplete || pressure.level < 25) {
     uint64_t host_avail = 0;
     if (proc::host_mem_available_bytes(&host_avail) && host_avail < remaining) remaining = host_avail;
   }
@@ -987,7 +999,7 @@ uint32_t resident_pages(uint64_t lo, uint64_t hi, uint64_t scan_limit) {
 
 }  // namespace
 
-uint64_t task_limit_bytes() { return std::max<uint64_t>(memsize() / 2, 1536ull << 20); }
+uint64_t task_limit_bytes() { return task_limit_bytes_for_ram(memsize()); }
 
 uint64_t self_limit_bytes_remaining() {
   uint64_t vsize = 0, rss = 0, rss_peak = 0;

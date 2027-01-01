@@ -2293,7 +2293,7 @@ Sys do_fcntl(const uint64_t* a) {
           if (copy_in(&ra, arg, sizeof ra)) {
             readahead::advise_file_willneed_chunked(
                 ra.ra_offset, ra.ra_count, static_cast<int64_t>(st.st_size),
-                readahead::kMaxGuestMadvWillneed, fadvise_willneed);
+                readahead::host_budget().max_guest_madv_willneed, fadvise_willneed);
           }
         } else if (cmd == 101 && arg) {
           struct {
@@ -2305,7 +2305,7 @@ Sys do_fcntl(const uint64_t* a) {
           if (copy_in(&sr, arg, sizeof sr)) {
             readahead::advise_file_willneed_chunked(
                 sr.fsr_offset, sr.fsr_length, static_cast<int64_t>(st.st_size),
-                readahead::kMaxGuestMadvWillneed, fadvise_willneed);
+                readahead::host_budget().max_guest_madv_willneed, fadvise_willneed);
           }
         } else if (cmd == 45) {
           (void)posix_fadvise(fd, 0, 0, arg ? POSIX_FADV_NORMAL : POSIX_FADV_RANDOM);
@@ -5498,7 +5498,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
                                           &plo, &plen)) {
           if (ladvice == MADV_WILLNEED) {
             readahead::advise_willneed_chunked(
-                plo, plen, readahead::kMaxGuestMadvWillneed,
+                plo, plen, readahead::host_budget().max_guest_madv_willneed,
                 [](uint64_t p, uint64_t n) { (void)madvise(reinterpret_cast<void*>(p), n, MADV_WILLNEED); });
           } else {
             (void)madvise(reinterpret_cast<void*>(plo), plen, ladvice);

@@ -824,6 +824,23 @@ void test_cache_warm_and_visibility() {
   rmdir(root.c_str());
 }
 
+void test_policy_for_ram() {
+  const MemWarm::Policy p3 = MemWarm::policy_for_ram(2900000000ULL);
+  check(p3.max_cache_files == 1024 && p3.max_cache_bytes == (16ULL << 20) &&
+            p3.max_single_file_bytes == (8ULL << 20) && p3.max_surface_warm_bytes == 0 &&
+            p3.max_swap_warm_bytes == 0,
+        "MemWarm::policy_for_ram skips swap/surface warm and caps cache on 3 GB phones");
+  const MemWarm::Policy p6 = MemWarm::policy_for_ram(5700000000ULL);
+  check(p6.max_cache_files == 4096 && p6.max_cache_bytes == (64ULL << 20) &&
+            p6.max_surface_warm_bytes == (32ULL << 20) && p6.max_swap_warm_bytes == (128ULL << 20),
+        "MemWarm::policy_for_ram halves budgets on 6 GB phones");
+  const MemWarm::Policy p8 = MemWarm::policy_for_ram(8ULL << 30);
+  const MemWarm::Policy p0 = MemWarm::policy_for_ram(0);
+  check(p8.max_cache_bytes == (128ULL << 20) && p8.max_swap_warm_bytes == (256ULL << 20) &&
+            p0.max_cache_bytes == (128ULL << 20),
+        "MemWarm::policy_for_ram keeps defaults on 8 GB+ and unknown RAM");
+}
+
 }  // namespace
 
 int main() {
@@ -832,6 +849,7 @@ int main() {
   test_pagemap_and_fallback();
   test_warm_memfd_ranges();
   test_cache_warm_and_visibility();
+  test_policy_for_ram();
   printf("%s: %d failure(s)\n", failures ? "FAIL" : "ok", failures);
   return failures != 0;
 }

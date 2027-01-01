@@ -54,6 +54,9 @@ class MemWarm {
     bool cancelled = false;
   };
 
+  static constexpr uint64_t kUltraLowRamBytes = 13ULL << 28;  // 3.25 GiB (3 GB phones)
+  static constexpr uint64_t kLowRamBytes = 13ULL << 29;       // 6.5 GiB (4-6 GB phones)
+
   struct Policy {
     int64_t min_hidden_ms = 3000;      // ignore brief surface flickers (rotation, permission dialogs)
     int64_t resume_cooldown_ms = 10000;  // avoid back-to-back resume passes
@@ -61,7 +64,37 @@ class MemWarm {
     uint64_t max_cache_bytes = 128ULL << 20;
     uint64_t max_single_file_bytes = 64ULL << 20;
     uint64_t max_surface_warm_bytes = 64ULL << 20;
+    uint64_t max_swap_warm_bytes = 256ULL << 20;
   };
+
+  static Policy policy_for_ram(uint64_t total_bytes) {
+    Policy p{};
+    if (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) {
+      // Skip resume swap/surface warming on 3 GB phones so returning from Android never spikes
+      // RSS and triggers lmkd, and keep GPU disk-cache readahead minimal.
+      p.max_cache_files = 1024;
+      p.max_cache_bytes = 16ULL << 20;
+      p.max_single_file_bytes = 8ULL << 20;
+      p.max_surface_warm_bytes = 0;
+      p.max_swap_warm_bytes = 0;
+    } else if (total_bytes > 0 && total_bytes <= kLowRamBytes) {
+      p.max_cache_files = 4096;
+      p.max_cache_bytes = 64ULL << 20;
+      p.max_single_file_bytes = 32ULL << 20;
+      p.max_surface_warm_bytes = 32ULL << 20;
+      p.max_swap_warm_bytes = 128ULL << 20;
+    }
+    return p;
+  }
+
+  static Policy host_policy() {
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && page_size > 0) {
+      return policy_for_ram(static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size));
+    }
+    return Policy{};
+  }
 
   using Clock = std::chrono::steady_clock;
 
@@ -308,13 +341,18 @@ class MemWarm {
       idroid::swap_warm::Stats surface_stats{};
       if (reason == Reason::kResume) {
         // Pull back gpu-host's own private swapped pages first so Vulkan/reims-vgpu hot
-        // structures are resident before the user opens an app.
-        swap_stats = hooks_.warm_swap ? hooks_.warm_swap(&cancel_, hooks_.ctx)
-                                      : idroid::swap_warm::warm_swapped_pages({}, &cancel_);
+        // structures are resident before the user opens an app. Skipped when capped at 0 (3 GB).
+        if (hooks_.warm_swap) {
+          swap_stats = hooks_.warm_swap(&cancel_, hooks_.ctx);
+        } else if (policy_.max_swap_warm_bytes > 0) {
+          idroid::swap_warm::Config sw_cfg;
+          sw_cfg.max_warm_bytes = policy_.max_swap_warm_bytes;
+          swap_stats = idroid::swap_warm::warm_swapped_pages(sw_cfg, &cancel_);
+        }
         if (!cancel_.load(std::memory_order_relaxed)) {
           if (hooks_.warm_surfaces) {
             surface_stats = hooks_.warm_surfaces(&cancel_, hooks_.ctx);
-          } else {
+          } else if (policy_.max_surface_warm_bytes > 0) {
             SurfaceProvider provider{};
             {
               std::lock_guard<std::mutex> hold(lock_);

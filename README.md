@@ -20,6 +20,12 @@
 
 ---
 
+> **Fork notice & Credits:** This is an unofficial fork **based on [iDroid](https://github.com/tiann/iDroid)**, created and founded by **weishu ([@tiann](https://github.com/tiann))**. All credit for the original architecture, `ikernel`, GPU translation stack, firmware tooling, and Android app belongs to **weishu** and the upstream iDroid contributors. This fork is licensed under the GNU GPLv3 ([LICENSE](LICENSE)) and is **not** affiliated with or endorsed by the upstream iDroid project (see [TRADEMARKS.md](TRADEMARKS.md)).
+>
+> **What this fork adds (`optimize-3gb-ram`):** An experimental low-memory tier for **3 GB and 4 GB RAM** Android phones (raises `severe_pct` above `lmkd` kill watermarks on `<= 3.25 GiB`, tightens Jetsam/idle-exit shedding, fixes `task_limit_bytes()` over-reporting, scales down speculative readahead, disables resume swap-warming spikes on 3 GB, triple-buffers the AHB ring, trims GPU idle surface caches, defaults Auto display to `320 pt @ 2×` on 3 GB, and unlocks Setup with a warning for 3–4 GB devices).
+>
+> **Download:** Open the [**Actions → APK**](https://github.com/saiojha237-dot/iDroid/actions/workflows/apk.yml) tab on this fork, pick the latest successful run, and download the `iDroid-*` APK artifact (signed with a temporary key for sideloading).
+
 iDroid runs an unmodified iOS system on Android — up to the Home Screen and apps — natively
 on your phone's arm64 CPU, inside an ordinary app, without root or flashing. There is no CPU
 emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's XNU kernel.

@@ -125,5 +125,25 @@ public final class DeviceTierTest {
             throw new AssertionError("8 GB device must be supported");
         if (DeviceTier.soldMemoryGb(30L << 30) != 32 || !DeviceTier.memorySupported(30L << 30))
             throw new AssertionError("32 GB device must be supported");
+
+        // Ultra-low-RAM (3 GB) tier and experimental allowance (3-4 GB allowed with warning).
+        if (!DeviceTier.isUltraLowRam(2_900_000_000L))
+            throw new AssertionError("3 GB device must be in ultra-low-RAM tier");
+        if (!DeviceTier.isUltraLowRam(DeviceTier.ULTRA_LOW_RAM_BYTES))
+            throw new AssertionError("exact 3.25 GiB boundary must be in ultra-low-RAM tier");
+        if (DeviceTier.isUltraLowRam(DeviceTier.ULTRA_LOW_RAM_BYTES + 1))
+            throw new AssertionError("above 3.25 GiB must not be in ultra-low-RAM tier");
+        if (DeviceTier.isUltraLowRam(ram4g) || DeviceTier.isUltraLowRam(0))
+            throw new AssertionError("4 GB and unknown RAM must not be in ultra-low-RAM tier");
+        if (DeviceTier.memoryAllowed(1_900_000_000L) || DeviceTier.memoryExperimental(1_900_000_000L))
+            throw new AssertionError("2 GB device must remain disallowed");
+        if (!DeviceTier.memoryAllowed(2_900_000_000L) || !DeviceTier.memoryExperimental(2_900_000_000L))
+            throw new AssertionError("3 GB device must be allowed as experimental");
+        if (!DeviceTier.memoryAllowed(ram4g) || !DeviceTier.memoryExperimental(ram4g))
+            throw new AssertionError("4 GB device must be allowed as experimental");
+        if (!DeviceTier.memoryAllowed(ram6g) || DeviceTier.memoryExperimental(ram6g))
+            throw new AssertionError("6 GB device must be supported, not experimental");
+        if (!DeviceTier.memoryAllowed(0) || DeviceTier.memoryExperimental(0))
+            throw new AssertionError("unknown RAM stays allowed and not experimental");
     }
 }

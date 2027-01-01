@@ -410,7 +410,7 @@ class SetupActivity : ScreenActivity() {
 
     /** What no choice of the user's changes: the processor, the kernel, the memory. */
     private fun hardwareOk() =
-        cpu.missingRequired == null && kernelOk && DeviceTier.memorySupported(Setup.totalMemory(this))
+        cpu.missingRequired == null && kernelOk && DeviceTier.memoryAllowed(Setup.totalMemory(this))
 
     /** The GPU's answer for the device the app is now, or null while there is none. */
     private fun verdict() = gpu.takeIf { gpuFor == seen.device }
@@ -578,18 +578,20 @@ class SetupActivity : ScreenActivity() {
         val sold = DeviceTier.soldMemoryGb(total)
         val size = "$sold GB"
         val phone = sold == 6 && seen.device == Device.PHONE
-        val supported = DeviceTier.memorySupported(total)
+        val allowed = DeviceTier.memoryAllowed(total)
+        val experimental = DeviceTier.memoryExperimental(total)
         return RowItem(
             getString(R.string.device_memory),
             when {
                 sold == 0 -> Setup.bytes(total)
-                !supported -> words(R.string.device_memory_bad, size)
+                !allowed -> words(R.string.device_memory_bad, size)
+                experimental -> words(R.string.device_memory_experimental, size)
                 sold >= 8 -> size
                 phone -> words(R.string.device_memory_supported, size)
                 else -> words(R.string.device_memory_low, size)
             },
             icon = Tile(Signs.Memory, Hue.Teal),
-            mark = if (!supported) Mark.FAILED else if (sold == 0 || sold >= 8 || phone) Mark.OK else Mark.WARNING,
+            mark = if (!allowed) Mark.FAILED else if (sold == 0 || sold >= 8 || phone) Mark.OK else Mark.WARNING,
         )
     }
 

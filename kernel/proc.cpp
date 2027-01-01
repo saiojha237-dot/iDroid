@@ -1509,10 +1509,33 @@ static int validate_exec_image(const char* path_in, const char* base = nullptr) 
   return request.error == d::EMFILE_ ? 0 : request.error;
 }
 
+uint64_t resume_warm_max_bytes(long total_kb) {
+  if (total_kb > 0 && total_kb <= kUltraLowRamTotalKb) return 0;
+  if (total_kb > 0 && total_kb <= kLowRamTotalKb) return 64ULL << 20;
+  return 128ULL << 20;
+}
+
+static long host_memtotal_kb() {
+  static const long cached = [] {
+    long total_kb = 0;
+    if (FILE* f = fopen("/proc/meminfo", "re")) {
+      char line[128];
+      while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "MemTotal: %ld", &total_kb) == 1) break;
+      }
+      fclose(f);
+    }
+    return total_kb;
+  }();
+  return cached;
+}
+
 static void* resume_warm_main(void*) {
   pthread_setname_np(pthread_self(), "resume-warm");
   (void)setpriority(PRIO_PROCESS, 0, 2);
   if (!g) return nullptr;
+  const uint64_t max_warm = resume_warm_max_bytes(host_memtotal_kb());
+  if (max_warm == 0) return nullptr;
   const pid_t self_pid = getpid();
   uint32_t seen = g->panel_resume_gen.load(std::memory_order_acquire);
   for (;;) {
@@ -1525,7 +1548,7 @@ static void* resume_warm_main(void*) {
     if (!should_run_shell_resume_warm(prev, cur, hidden, skip, self_pid)) continue;
     const auto t0 = std::chrono::steady_clock::now();
     idroid::swap_warm::Config cfg;
-    cfg.max_warm_bytes = 128ULL << 20;
+    cfg.max_warm_bytes = max_warm;
     const auto st = idroid::swap_warm::warm_swapped_pages(cfg, &g->panel_hidden);
     const bool cancelled = st.cancelled || g->panel_hidden.load(std::memory_order_acquire);
     if (st.bytes_advised > 0) {
@@ -2516,6 +2539,12 @@ ShedLevels shed_levels(long total_kb) {
   // Floors in bytes: with a MemTotal of 10 GB or more, 12% and 6% are already above them.
   constexpr long kOndemandFloorKb = 1200L * 1024, kSevereFloorKb = 600L * 1024;
   l.ondemand_pct = std::max(l.ondemand_pct, (kOndemandFloorKb * 100 + total_kb - 1) / total_kb);
+  if (total_kb <= kUltraLowRamTotalKb) {
+    // On 3 GB phones (~2.6-2.9 GiB MemTotal), clamping severe_pct below 12% delays daemon and
+    // WebKit shedding until ~300 MB free, after Android's lmkd starts killing the app cgroup.
+    // Raise interactive_pct up to 26% so severe_pct tracks the 600 MB floor (~21-22%).
+    l.interactive_pct = std::max(l.interactive_pct, std::min(l.ondemand_pct, 26L));
+  }
   // Kept under the interactive level, so a helper of the page in use goes after Share.appex.
   l.severe_pct = std::min(l.interactive_pct - 1,
                           std::max(l.severe_pct, (kSevereFloorKb * 100 + total_kb - 1) / total_kb));
@@ -2562,8 +2591,14 @@ int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free
   if (total_kb <= 0) return 0;
   const long pct = avail_kb * 100 / total_kb;
   const ShedLevels levels = shed_levels(total_kb);
+  const bool ultra_low = total_kb <= kUltraLowRamTotalKb;
   if (pct < levels.severe_pct) return 16;
-  if (pct < levels.ondemand_pct) return 8;
+  if (pct < levels.ondemand_pct) return ultra_low ? 10 : 8;
+  if (ultra_low) {
+    // Keep restartable widgets/posters tightly bounded even when MemAvailable looks healthy.
+    if (pct >= 50 || early_appex <= 4) return 0;
+    return std::clamp(early_appex - 4, 0, 8);
+  }
   if (pct >= 35 || early_appex <= 16) return 0;
 
   // Above the low-memory threshold, shed only the excess. With 17 live
@@ -2588,6 +2623,7 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
   const long swap_used_pct = swap_used * 100 / total_kb;
   const ShedLevels levels = shed_levels(total_kb);
   const bool hidden_long = hidden_for_ns >= 30 * kSec;
+  const bool ultra_low = total_kb <= kUltraLowRamTotalKb;
   const bool low_ram = total_kb <= kLowRamTotalKb;
 
   if (!is_mac) {
@@ -2597,8 +2633,32 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
     // helper .apps bounded separately and dropping smoothly under tighter RAM pressure.
     // On <= 6.5 GiB devices (4 GB / 6 GB phones), trim suspended apps sooner so ZRAM does not
     // starve SpringBoard, backboardd, gpu-host, or cold app launches.
+    // On <= 3.25 GiB devices (3 GB phones), drop suspended apps immediately under pressure and
+    // retain at most one warm suspended app when headroom is comfortable.
     const int ram_gb = static_cast<int>((total_kb + 512L * 1024) / (1024L * 1024));
-    if (pct < levels.severe_pct) {
+    if (ultra_low) {
+      if (pct < levels.severe_pct) {
+        p.keep_suspended_apps = 0;
+        p.keep_suspended_helpers = 0;
+        p.min_suspended_ns = 10 * kSec;
+        p.swap_budget = 10;
+      } else if (pct < levels.ondemand_pct) {
+        p.keep_suspended_apps = 0;
+        p.keep_suspended_helpers = 0;
+        p.min_suspended_ns = 15 * kSec;
+        p.swap_budget = 8;
+      } else if (hidden_long && (swap_used_pct >= 15 || pct < 45)) {
+        p.keep_suspended_apps = 0;
+        p.keep_suspended_helpers = 0;
+        p.min_suspended_ns = 20 * kSec;
+        p.swap_budget = 8;
+      } else if (swap_used_pct >= 20 && pct < 50) {
+        p.keep_suspended_apps = 1;
+        p.keep_suspended_helpers = 0;
+        p.min_suspended_ns = 30 * kSec;
+        p.swap_budget = 8;
+      }
+    } else if (pct < levels.severe_pct) {
       p.keep_suspended_apps = 1;
       p.keep_suspended_helpers = 0;
       p.min_suspended_ns = 15 * kSec;
@@ -2624,18 +2684,21 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
     }
   }
 
-  // Require either tight host MemAvailable (< 22%, or < 25% on <= 6.5 GiB phones) or bloated
-  // guest process count (> 140 in foreground / > 110 in background; > 95 / > 75 on <= 6.5 GiB
-  // phones) before shedding idle daemons on system-wide swap alone, so another Android app's
-  // zram usage never triggers daemon shedding during a clean iOS boot.
+  // Require either tight host MemAvailable (< 22%, < 25% on <= 6.5 GiB, < 32% on <= 3.25 GiB)
+  // or bloated guest process count (> 140 fg / > 110 bg; > 95 / > 75 on <= 6.5 GiB; > 65 / > 50
+  // on <= 3.25 GiB) before shedding idle daemons on system-wide swap alone, so another Android
+  // app's zram usage never triggers daemon shedding during a clean iOS boot.
   const bool fg_daemon_pressure =
-      low_ram ? (swap_used_pct >= 30 && (pct < 25 || (pct < 32 && live_procs > 95)))
-              : (swap_used_pct >= 45 && (pct < 22 || (pct < 28 && live_procs > 140)));
+      ultra_low ? (swap_used_pct >= 20 && (pct < 32 || (pct < 40 && live_procs > 65)))
+      : low_ram ? (swap_used_pct >= 30 && (pct < 25 || (pct < 32 && live_procs > 95)))
+                : (swap_used_pct >= 45 && (pct < 22 || (pct < 28 && live_procs > 140)));
   const bool bg_daemon_pressure =
-      low_ram ? (hidden_long && swap_used_pct >= 20 && pct < 35 &&
-                 (live_procs == 0 || live_procs > 75))
-              : (hidden_long && swap_used_pct >= 25 && pct < 35 &&
-                 (live_procs == 0 || live_procs > 110));
+      ultra_low ? (hidden_long && swap_used_pct >= 15 && pct < 45 &&
+                   (live_procs == 0 || live_procs > 50))
+      : low_ram ? (hidden_long && swap_used_pct >= 20 && pct < 35 &&
+                   (live_procs == 0 || live_procs > 75))
+                : (hidden_long && swap_used_pct >= 25 && pct < 35 &&
+                   (live_procs == 0 || live_procs > 110));
   // With swap sized at half of RAM, the 45%-of-RAM trigger coincides with
   // 90% swap occupancy. Android may already be ending the foreground app.
   // In the gap use the narrower idle-exit rules, and only on a crowded
@@ -2645,8 +2708,8 @@ SwapPressurePolicy swap_pressure_policy(long total_kb, long avail_kb, long swap_
                          swap_free_kb >= 0 && swap_free_kb <= swap_total_kb / 4;
   if (fg_daemon_pressure || bg_daemon_pressure) {
     p.shed_idle_daemons = true;
-    p.early_appex_limit = low_ram ? 4 : 8;
-    const int min_budget = low_ram ? 6 : 4;
+    p.early_appex_limit = ultra_low ? 2 : (low_ram ? 4 : 8);
+    const int min_budget = ultra_low ? 8 : (low_ram ? 6 : 4);
     if (p.swap_budget < min_budget) p.swap_budget = min_budget;
   }
 
@@ -2682,9 +2745,10 @@ IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int li
   // XNU disables the long-idle reaper on macOS (MEMORYSTATUS_REAPER_ENABLED_DEFAULT = FALSE).
   if (is_mac) return p;
   constexpr int64_t kSec = 1000000000LL;
+  const bool ultra_low = total_kb > 0 && total_kb <= kUltraLowRamTotalKb;
   const bool low_ram = total_kb > 0 && total_kb <= kLowRamTotalKb;
   // Let boot and initial migrations settle before proactive idle-exit begins.
-  if (uptime_ns < (low_ram ? 60 : 90) * kSec) return p;
+  if (uptime_ns < (ultra_low ? 40 : (low_ram ? 60 : 90)) * kSec) return p;
   // XNU's long-idle reaper defaults to 300 s (MEMORYSTATUS_REAPER_MIN_AGE_SECS_DEFAULT) below
   // its ~16% available-page threshold and rescans every 30 s. On ZRAM-backed Android hosts,
   // kswapd keeps MemAvailable well above 16% while idle boot daemons accumulate >1 GiB of
@@ -2692,6 +2756,16 @@ IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int li
   // background (matching XNU's rescan interval) to reclaim one-shot daemons before ZRAM swells.
   // On <= 6.5 GiB phones, tighten thresholds so idle boot daemons are reaped before swap fills
   // ZRAM and stalls cold app launches.
+  if (ultra_low) {
+    if (hidden_for_ns >= 15 * kSec && live_procs > 35) {
+      p.min_idle_ns = 15 * kSec;
+      p.budget = 6;
+    } else if (live_procs > 45) {
+      p.min_idle_ns = 30 * kSec;
+      p.budget = 6;
+    }
+    return p;
+  }
   if (low_ram) {
     if (hidden_for_ns >= 15 * kSec && live_procs > 50) {
       p.min_idle_ns = 20 * kSec;

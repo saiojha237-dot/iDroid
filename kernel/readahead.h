@@ -11,6 +11,7 @@
 #pragma once
 
 #include <sys/mman.h>
+#include <sys/sysinfo.h>
 #include <time.h>
 
 #include <algorithm>
@@ -39,6 +40,57 @@ inline constexpr uint64_t kMaxImageTextCold = 2ULL << 20;       // 2 MiB cold __
 inline constexpr uint64_t kMaxImageDataCold = 2ULL << 20;       // 2 MiB cold __DATA* per dylib
 inline constexpr uint64_t kMergeGapBytes = 16ULL << 10;         // coalesce <=16 KiB warm gaps
 inline constexpr size_t kMaxPrefetchImages = 256;
+
+inline constexpr uint64_t kUltraLowRamBytes = 13ULL << 28;      // 3.25 GiB (3 GB phones)
+inline constexpr uint64_t kLowRamBytes = 13ULL << 29;           // 6.5 GiB (4-6 GB phones)
+
+struct Budget {
+  uint64_t max_guest_madv_willneed = kMaxGuestMadvWillneed;
+  uint64_t max_exe_prefetch = kMaxExePrefetch;
+  uint64_t max_single_file_prefetch = kMaxSingleFilePrefetch;
+  uint64_t max_launch_file_budget = kMaxLaunchFileBudget;
+  uint64_t max_cache_prefetch_bytes = kMaxCachePrefetchBytes;
+  uint64_t max_image_text_cold = kMaxImageTextCold;
+  uint64_t max_image_data_cold = kMaxImageDataCold;
+};
+
+// Scales speculative page-cache readahead down on memory-constrained Android phones so
+// cold-launch prefetching does not bloat Linux page cache and evict active anonymous pages
+// into ZRAM.
+inline constexpr Budget budget_for_ram(uint64_t total_bytes) {
+  if (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) {
+    return Budget{
+        2ULL << 20,    // max_guest_madv_willneed
+        4ULL << 20,    // max_exe_prefetch
+        0,             // max_single_file_prefetch (skip speculative resource file mmaps)
+        0,             // max_launch_file_budget
+        4ULL << 20,    // max_cache_prefetch_bytes
+        512ULL << 10,  // max_image_text_cold
+        512ULL << 10,  // max_image_data_cold
+    };
+  }
+  if (total_bytes > 0 && total_bytes <= kLowRamBytes) {
+    return Budget{
+        8ULL << 20,   // max_guest_madv_willneed
+        12ULL << 20,  // max_exe_prefetch
+        4ULL << 20,   // max_single_file_prefetch
+        12ULL << 20,  // max_launch_file_budget
+        12ULL << 20,  // max_cache_prefetch_bytes
+        1ULL << 20,   // max_image_text_cold
+        1ULL << 20,   // max_image_data_cold
+    };
+  }
+  return Budget{};
+}
+
+inline Budget host_budget() {
+  static const Budget cached = [] {
+    struct sysinfo si {};
+    if (sysinfo(&si) != 0) return Budget{};
+    return budget_for_ram(static_cast<uint64_t>(si.totalram) * si.mem_unit);
+  }();
+  return cached;
+}
 
 inline int64_t monotonic_ns() {
   struct timespec ts {};
@@ -314,15 +366,18 @@ struct LaunchFileWindow {
     return dl > 0 && now_ns < dl && remaining_bytes.load(std::memory_order_relaxed) > 0;
   }
 
-  uint64_t claim(uint64_t file_bytes, int64_t now_ns) {
-    if (file_bytes < kMinLaunchFilePrefetch || file_bytes > kMaxLaunchFileSize) return 0;
+  uint64_t claim(uint64_t file_bytes, int64_t now_ns,
+                 uint64_t single_file_cap = kMaxSingleFilePrefetch) {
+    if (single_file_cap == 0 || file_bytes < kMinLaunchFilePrefetch ||
+        file_bytes > kMaxLaunchFileSize)
+      return 0;
     const int64_t dl = deadline_ns.load(std::memory_order_acquire);
     if (dl <= 0) return 0;
     if (now_ns >= dl) {
       deadline_ns.store(0, std::memory_order_relaxed);
       return 0;
     }
-    const uint64_t want = std::min(file_bytes, kMaxSingleFilePrefetch);
+    const uint64_t want = std::min(file_bytes, single_file_cap);
     uint64_t rem = remaining_bytes.load(std::memory_order_relaxed);
     while (rem > 0) {
       const uint64_t take = std::min(rem, want);
@@ -336,11 +391,19 @@ struct LaunchFileWindow {
 inline LaunchFileWindow g_launch_file_window;
 
 inline void reset_launch_window() { g_launch_file_window.reset(); }
-inline void begin_launch_window() { g_launch_file_window.begin(monotonic_ns()); }
+inline void begin_launch_window() {
+  const uint64_t budget = host_budget().max_launch_file_budget;
+  if (budget == 0) {
+    g_launch_file_window.reset();
+    return;
+  }
+  g_launch_file_window.begin(monotonic_ns(), budget);
+}
 inline bool launch_file_prefetch_enabled() { return g_launch_file_window.active(monotonic_ns()); }
 inline uint64_t claim_launch_file_prefetch(uint64_t file_bytes) {
   if (g_launch_file_window.deadline_ns.load(std::memory_order_relaxed) <= 0) return 0;
-  return g_launch_file_window.claim(file_bytes, monotonic_ns());
+  return g_launch_file_window.claim(file_bytes, monotonic_ns(),
+                                    host_budget().max_single_file_prefetch);
 }
 
 }  // namespace idroid::readahead

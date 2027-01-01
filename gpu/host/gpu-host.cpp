@@ -4074,7 +4074,7 @@ class Host {
       const auto now = std::chrono::steady_clock::now();
       b.release_refused = false;
       const size_t prev_idle = enter_idle_locked(b, now);
-      auto evict = collect_idle_evictions_locked(kMaxIdlePresentedBlocks, kMaxIdlePresentedBytes, now, true);
+      auto evict = collect_idle_evictions_locked(idle_presented_blocks_, idle_presented_bytes_, now, true);
       hold.unlock();
       if (!evict.empty()) {
         enqueue_surface_releases(std::move(evict), /*allow_sync_fallback=*/false);
@@ -4174,16 +4174,32 @@ class Host {
     if (b.presented) return;
     b.presented = true;
     if (b.idle && evict) {
-      *evict = collect_idle_evictions_locked(kMaxIdlePresentedBlocks, kMaxIdlePresentedBytes,
+      *evict = collect_idle_evictions_locked(idle_presented_blocks_, idle_presented_bytes_,
                                              std::chrono::steady_clock::now(), true);
     }
   }
 
-  // Keeps the original 56 MiB non-presented idle cap on <= 6.5 GiB phones while letting
-  // larger devices keep multi-tile app layers warm.
+  // Keeps 56 MiB non-presented idle cap on <= 6.5 GiB phones, 16 MiB on <= 3.25 GiB (3 GB)
+  // phones, and lets larger devices keep multi-tile app layers warm.
   static constexpr uint64_t idle_other_bytes_for_ram(uint64_t total_bytes) {
+    if (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) return kUltraLowRamIdleOtherBytes;
     return (total_bytes > 0 && total_bytes <= kLowRamBytes) ? kLowRamIdleOtherBytes
                                                             : kMaxIdleOtherBytes;
+  }
+
+  static constexpr size_t idle_other_blocks_for_ram(uint64_t total_bytes) {
+    return (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) ? kUltraLowRamIdleOtherBlocks
+                                                                 : kMaxIdleOtherBlocks;
+  }
+
+  static constexpr size_t idle_presented_blocks_for_ram(uint64_t total_bytes) {
+    return (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) ? kUltraLowRamIdlePresentedBlocks
+                                                                 : kMaxIdlePresentedBlocks;
+  }
+
+  static constexpr uint64_t idle_presented_bytes_for_ram(uint64_t total_bytes) {
+    return (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) ? kUltraLowRamIdlePresentedBytes
+                                                                 : kMaxIdlePresentedBytes;
   }
 
   // Called with surface_lock_ held. Marks idle blocks that are unheld, TTL-expired, or
@@ -4203,11 +4219,11 @@ class Host {
     };
     std::vector<Candidate> keep_pres, keep_other;
     uint64_t pres_bytes = 0, other_bytes = 0;
-    const size_t max_other_blocks = max_presented_blocks ? kMaxIdleOtherBlocks : 0;
+    const size_t max_other_blocks = max_presented_blocks ? idle_other_blocks_ : 0;
     const uint64_t max_other_bytes = max_presented_bytes ? idle_other_bytes_ : 0;
     for (auto& [id, b] : surfaces_) {
       if (!b.idle || b.making || b.releasing) continue;
-      const auto ttl = b.presented ? kIdlePresentedTtl : kIdleOtherTtl;
+      const auto ttl = b.presented ? idle_presented_ttl_ : idle_other_ttl_;
       if (b.unheld || (expire_ttl && now >= b.idle_since && (now - b.idle_since) >= ttl)) {
         clear_idle_locked(b);
         b.releasing = true;
@@ -4331,7 +4347,7 @@ class Host {
                             idle_surfaces_.load(std::memory_order_acquire) > 0)) {
         {
           std::lock_guard<std::mutex> hold(surface_lock_);
-          batch = collect_idle_evictions_locked(kMaxIdlePresentedBlocks, kMaxIdlePresentedBytes,
+          batch = collect_idle_evictions_locked(idle_presented_blocks_, idle_presented_bytes_,
                                                 std::chrono::steady_clock::now(), true);
         }
         if (!batch.empty()) {
@@ -5593,21 +5609,39 @@ class Host {
   bool cpu_written_overflow_ = false;
   SurfaceWrites surface_writes_;
   static constexpr size_t kMaxIdlePresentedBlocks = 6;
+  static constexpr size_t kUltraLowRamIdlePresentedBlocks = 3;
   static constexpr uint64_t kMaxIdlePresentedBytes = 80ull << 20;
+  static constexpr uint64_t kUltraLowRamIdlePresentedBytes = 32ull << 20;
   static constexpr auto kIdlePresentedTtl = std::chrono::seconds(3);
+  static constexpr auto kUltraLowRamIdlePresentedTtl = std::chrono::seconds(1);
   static constexpr size_t kMaxIdleOtherBlocks = 32;
+  static constexpr size_t kUltraLowRamIdleOtherBlocks = 8;
+  static constexpr uint64_t kUltraLowRamIdleOtherBytes = 16ull << 20;
   static constexpr uint64_t kLowRamIdleOtherBytes = 56ull << 20;
   static constexpr uint64_t kMaxIdleOtherBytes = 128ull << 20;
   static constexpr uint64_t kLowRamBytes = DisplayOut::kLowRamBytes;
+  static constexpr uint64_t kUltraLowRamBytes = DisplayOut::kUltraLowRamBytes;
   static constexpr auto kIdleOtherTtl = std::chrono::seconds(2);
-  static uint64_t idle_other_bytes() {
+  static constexpr auto kUltraLowRamIdleOtherTtl = std::chrono::seconds(1);
+  static uint64_t host_total_bytes() {
     const long pages = sysconf(_SC_PHYS_PAGES);
     const long page_size = sysconf(_SC_PAGESIZE);
     if (pages > 0 && page_size > 0)
-      return idle_other_bytes_for_ram(static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size));
-    return kMaxIdleOtherBytes;
+      return static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
+    return 0;
   }
-  uint64_t idle_other_bytes_ = idle_other_bytes();
+  static bool is_ultra_low_ram(uint64_t total_bytes) {
+    return total_bytes > 0 && total_bytes <= kUltraLowRamBytes;
+  }
+  const uint64_t host_total_bytes_ = host_total_bytes();
+  const size_t idle_presented_blocks_ = idle_presented_blocks_for_ram(host_total_bytes_);
+  const uint64_t idle_presented_bytes_ = idle_presented_bytes_for_ram(host_total_bytes_);
+  const size_t idle_other_blocks_ = idle_other_blocks_for_ram(host_total_bytes_);
+  const uint64_t idle_other_bytes_ = idle_other_bytes_for_ram(host_total_bytes_);
+  const std::chrono::seconds idle_presented_ttl_ =
+      is_ultra_low_ram(host_total_bytes_) ? kUltraLowRamIdlePresentedTtl : kIdlePresentedTtl;
+  const std::chrono::seconds idle_other_ttl_ =
+      is_ultra_low_ram(host_total_bytes_) ? kUltraLowRamIdleOtherTtl : kIdleOtherTtl;
   std::thread surface_worker_;
   std::deque<SurfaceReturn> surface_returns_;  // under lock_
   std::condition_variable surface_returns_changed_;
@@ -5877,7 +5911,7 @@ class Host {
   std::mutex size_cache_lock_;
   std::unordered_map<SizeDescKey, RgfxSizeAndAlign, SizeDescHash> size_cache_cur_, size_cache_prev_;
   GpuPerf perf_{say};
-  MemWarm warm_{say};
+  MemWarm warm_{say, MemWarm::policy_for_ram(host_total_bytes_)};
   const int placement_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   PeerWatcher peers_;
 };

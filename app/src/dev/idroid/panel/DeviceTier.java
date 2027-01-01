@@ -23,8 +23,12 @@ import java.io.IOException;
  * flagship architectures are never misclassified.
  */
 final class DeviceTier {
-    /** Minimum advertised device RAM (GB) supported by the setup guide. */
+    /** Minimum advertised device RAM (GB) officially supported by the setup guide. */
     static final int MIN_SUPPORTED_MEMORY_GB = 6;
+    /** Minimum advertised device RAM (GB) allowed under the experimental low-memory tier. */
+    static final int MIN_EXPERIMENTAL_MEMORY_GB = 3;
+    /** Physical RAM threshold (3.25 GiB) matching kernel/gpu ultra-low-RAM policies (3 GB phones). */
+    static final long ULTRA_LOW_RAM_BYTES = 13L << 28;
     /** Physical RAM threshold (6.5 GiB) matching metal2vulkan/reims-vgpu/display_out/jetsam. */
     static final long LOW_RAM_BYTES = 13L << 29;
     /** Screen short-side floor (px) at or below which 2× is already native resolution. */
@@ -53,13 +57,33 @@ final class DeviceTier {
         return 32;
     }
 
+    /** Whether a device falls in the ultra-low-RAM (3 GB) optimization tier. */
+    static boolean isUltraLowRam(long totalMemoryBytes) {
+        return totalMemoryBytes > 0 && totalMemoryBytes <= ULTRA_LOW_RAM_BYTES;
+    }
+
     /**
-     * Whether a device with the given reported physical RAM meets the 6 GB minimum.
+     * Whether a device with the given reported physical RAM meets the official 6 GB minimum.
      * Unreadable / zero values stay allowed so a faulty sysinfo read never blocks setup.
      */
     static boolean memorySupported(long totalMemoryBytes) {
         int sold = soldMemoryGb(totalMemoryBytes);
         return sold == 0 || sold >= MIN_SUPPORTED_MEMORY_GB;
+    }
+
+    /**
+     * Whether setup allows proceeding under either official (6 GB+) or experimental (3-4 GB)
+     * low-memory optimizations.
+     */
+    static boolean memoryAllowed(long totalMemoryBytes) {
+        int sold = soldMemoryGb(totalMemoryBytes);
+        return sold == 0 || sold >= MIN_EXPERIMENTAL_MEMORY_GB;
+    }
+
+    /** Whether the device runs on the experimental 3-4 GB low-memory tier. */
+    static boolean memoryExperimental(long totalMemoryBytes) {
+        int sold = soldMemoryGb(totalMemoryBytes);
+        return sold >= MIN_EXPERIMENTAL_MEMORY_GB && sold < MIN_SUPPORTED_MEMORY_GB;
     }
 
     /**

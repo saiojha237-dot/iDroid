@@ -354,6 +354,33 @@ int main() {
     }
   }
 
+  // 8. RAM-scaled readahead budgets
+  {
+    const ra::Budget b3 = ra::budget_for_ram(2900000000ULL);
+    check(b3.max_guest_madv_willneed == (2ULL << 20) && b3.max_exe_prefetch == (4ULL << 20) &&
+              b3.max_launch_file_budget == 0 && b3.max_single_file_prefetch == 0 &&
+              b3.max_cache_prefetch_bytes == (4ULL << 20) &&
+              b3.max_image_text_cold == (512ULL << 10) &&
+              b3.max_image_data_cold == (512ULL << 10),
+          "3 GB budget disables launch-file prefetch and trims readahead sharply");
+    const ra::Budget b6 = ra::budget_for_ram(5700000000ULL);
+    check(b6.max_guest_madv_willneed == (8ULL << 20) &&
+              b6.max_launch_file_budget == (12ULL << 20) &&
+              b6.max_single_file_prefetch == (4ULL << 20) &&
+              b6.max_cache_prefetch_bytes == (12ULL << 20),
+          "6 GB budget halves readahead caps");
+    const ra::Budget b8 = ra::budget_for_ram(8ULL << 30);
+    const ra::Budget b0 = ra::budget_for_ram(0);
+    check(b8.max_cache_prefetch_bytes == ra::kMaxCachePrefetchBytes &&
+              b8.max_launch_file_budget == ra::kMaxLaunchFileBudget &&
+              b0.max_cache_prefetch_bytes == ra::kMaxCachePrefetchBytes,
+          "8 GB+ and unknown RAM keep full readahead defaults");
+    ra::LaunchFileWindow win;
+    win.begin(1000, ra::kMaxLaunchFileBudget);
+    check(win.claim(1ULL << 20, 1001, 0) == 0,
+          "zero single_file_cap disables launch-file prefetch claims");
+  }
+
   printf("readaheadtest: %s\n", failures == 0 ? "PASS" : "FAIL");
   return failures == 0 ? 0 : 1;
 }

@@ -382,5 +382,16 @@ public final class PhoneDisplayTest {
                 || !window.equals(PhoneDisplay.cameraHole(1170, 2544, 3, 0, 2, 1200, 2608, 566, 2464, 634, 2608, true))
                 || !window.equals(PhoneDisplay.cameraHole(1170, 2544, 3, 0, 3, 2608, 1200, 2464, 566, 2608, 634, true)))
             throw new AssertionError("a window turned with the panel");
+        // Ultra-low-RAM (3 GB) phones default Auto display to 320 pt at 2x to cut VRAM ~33%,
+        // while keeping explicit width or scale choices intact.
+        PhoneDisplay ultraAuto = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, true, 1080, 2340, 0, false, true);
+        if (ultraAuto.points != 320 || ultraAuto.scale != 2 || ultraAuto.width != 640)
+            throw new AssertionError("ultraLowRam Auto should pick 320 pt @ 2x: " + ultraAuto.mode());
+        PhoneDisplay ultraManualW = new PhoneDisplay(390, PhoneDisplay.AUTO, true, 1080, 2340, 0, false, true);
+        if (ultraManualW.points != 390 || ultraManualW.scale != 2)
+            throw new AssertionError("ultraLowRam must respect explicit width");
+        PhoneDisplay ultraManualS = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2340, 0, false, true);
+        if (ultraManualS.points != 360 || ultraManualS.scale != 3)
+            throw new AssertionError("ultraLowRam must respect explicit scale");
     }
 }

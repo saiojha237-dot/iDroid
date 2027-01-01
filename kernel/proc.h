@@ -446,6 +446,12 @@ bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_
 // Physical RAM threshold (6.5 GiB) at or below which Jetsam and proactive idle-exit use tighter
 // low-RAM policies (matching Gpu.java and metal2vulkan PoolSizing for 4 GB and 6 GB Android phones).
 inline constexpr long kLowRamTotalKb = 13L * 512 * 1024;
+// Physical RAM threshold (3.25 GiB) for 3 GB Android phones (which typically report 2.6-2.9 GiB
+// MemTotal), kept below 4 GB phones (~3.5-3.8 GiB) so existing 4-6 GB policy thresholds stay intact.
+inline constexpr long kUltraLowRamTotalKb = 13L * 256 * 1024;
+// Maximum swap bytes populated by ikernel's shell resume warmer for a given host MemTotal (kB).
+// Returns 0 on ultra-low-RAM (3 GB) phones so returning from Android never triggers an lmkd spike.
+uint64_t resume_warm_max_bytes(long total_kb);
 // Proactive XNU-style idle-exit policy for daemons and restartable extensions that opted into
 // PROC_DIRTY_ALLOWS_IDLE_EXIT (DirtyState::kIdleExit): reaps clean, long-idle processes even
 // before host memory drops to severe levels, keeping resident process count and ZRAM growth

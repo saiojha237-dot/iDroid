@@ -94,11 +94,15 @@ class DisplayOut {
   // 120 Hz presentation with async release-fence feedback can legitimately keep 5-6 images
   // in flight at once (app/jni/display.c caches up to kBuffers = 16). On <= 6.5 GiB phones
   // (capped at 60 Hz, peaking at 2-4 held buffers), 4 ring images save ~48 MiB of unswappable
-  // AHB DMA-BUF memory without causing acquire waits.
+  // AHB DMA-BUF memory without causing acquire waits. On <= 3.25 GiB (3 GB) phones, triple-
+  // buffering (3 images) trims another ~12-16 MiB of unswappable DMA-BUF memory.
   static constexpr int32_t kImages = 8;
   static constexpr int32_t kLowRamImages = 4;
-  static constexpr uint64_t kLowRamBytes = 13ULL << 29;  // 6.5 GiB
+  static constexpr int32_t kUltraLowRamImages = 3;
+  static constexpr uint64_t kLowRamBytes = 13ULL << 29;       // 6.5 GiB
+  static constexpr uint64_t kUltraLowRamBytes = 13ULL << 28;  // 3.25 GiB
   static constexpr int32_t ring_images_for_ram(uint64_t total_bytes) {
+    if (total_bytes > 0 && total_bytes <= kUltraLowRamBytes) return kUltraLowRamImages;
     return (total_bytes > 0 && total_bytes <= kLowRamBytes) ? kLowRamImages : kImages;
   }
   int64_t display_period_ns() const { return display_period_ns_.load(std::memory_order_relaxed); }

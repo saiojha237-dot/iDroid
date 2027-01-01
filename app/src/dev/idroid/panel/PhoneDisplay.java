@@ -34,6 +34,11 @@ final class PhoneDisplay {
 
     PhoneDisplay(int requested, int quality, boolean prefer2x, int shortSide, int longSide,
                  int navigation, boolean fillTall) {
+        this(requested, quality, prefer2x, shortSide, longSide, navigation, fillTall, false);
+    }
+
+    PhoneDisplay(int requested, int quality, boolean prefer2x, int shortSide, int longSide,
+                 int navigation, boolean fillTall, boolean ultraLowRam) {
         this.shortSide = shortSide;
         this.longSide = longSide;
         this.fillTall = fillTall;
@@ -44,7 +49,7 @@ final class PhoneDisplay {
         usableHeight = navigationRoom(shortSide, longSide, navigation, fillTall)
                 ? longSide - navigation : longSide;
         this.quality = quality == AUTO || quality == 2 ? quality : 3;
-        scale = this.quality == AUTO ? (prefer2x ? 2 : 3) : this.quality;
+        scale = this.quality == AUTO ? ((prefer2x || ultraLowRam) ? 2 : 3) : this.quality;
         if (requested == IPHONE_14) {
             // Some apps estimate keyboard height from a table of known screen sizes.
             // A 390 pt width alone can still be taller than the iPhone 14 (#3834).
@@ -52,7 +57,8 @@ final class PhoneDisplay {
             points = 390;
         } else if (requested == AUTO) {
             requestedWidth = AUTO;
-            points = autoPoints(shortSide, longSide, scale, fillTall);
+            points = (ultraLowRam && this.quality == AUTO)
+                    ? WIDTHS[0] : autoPoints(shortSide, longSide, scale, fillTall);
         } else {
             int valid = 390;
             for (int w : WIDTHS) if (w == requested) valid = w;

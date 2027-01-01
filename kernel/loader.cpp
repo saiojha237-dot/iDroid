@@ -239,7 +239,8 @@ void* prefetch_worker_main(void*) {
     warm_header(g_prefetch.mhs[i]);
   }
 
-  uint64_t budget = readahead::kMaxCachePrefetchBytes;
+  const readahead::Budget ra_budget = readahead::host_budget();
+  uint64_t budget = ra_budget.max_cache_prefetch_bytes;
   auto prefetch_seg = [&](uint64_t vmaddr, uint64_t vmsize, uint64_t seg_cap) {
     if (budget == 0 || seg_cap == 0 || vmsize == 0) return;
     const uint64_t start = vmaddr & ~(static_cast<uint64_t>(host_page) - 1);
@@ -279,7 +280,7 @@ void* prefetch_worker_main(void*) {
       if (h.magic != macho::kMagic64 || h.sizeofcmds > 65536 ||
           !range_in_ro_cache(mh_addr, macho::kHeaderSize + h.sizeofcmds))
         continue;
-      uint64_t img_left = want_data ? readahead::kMaxImageDataCold : readahead::kMaxImageTextCold;
+      uint64_t img_left = want_data ? ra_budget.max_image_data_cold : ra_budget.max_image_text_cold;
       readahead::parse_macho_cache_segments(
           mh_ptr, macho::kHeaderSize + h.sizeofcmds, [&](const readahead::CacheSegment& seg) {
             if (budget == 0 || img_left == 0 || g_prefetch.cancel.load(std::memory_order_acquire)) return;
@@ -1897,7 +1898,7 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
     dyld_tramp = slide + aligned_total;
   }
   uint64_t prefetched_ro = 0;
-  constexpr uint64_t kMaxPrefetchRo = readahead::kMaxExePrefetch;
+  const uint64_t kMaxPrefetchRo = readahead::host_budget().max_exe_prefetch;
   if (filetype == 2) {
     g_prefetch.count = 0;
     if (g_cache_ready && !g_cache_index.empty()) {

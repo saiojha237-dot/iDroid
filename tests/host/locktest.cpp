@@ -912,6 +912,17 @@ int main() {
              tiny.ondemand_pct, tiny.severe_pct);
       failures++;
     }
+    const proc::ShedLevels ultra = proc::shed_levels(2850000);  // a 3 GB phone (~2.72 GiB usable)
+    if (ultra.ondemand_pct != 44 || ultra.interactive_pct != 26 ||
+        ultra.severe_pct != 22 || ultra.critical_pct != 11) {
+      printf("shed_levels(3 GB): FAILED (got %ld/%ld/%ld/%ld, expected 44/26/22/11)\n",
+             ultra.ondemand_pct, ultra.interactive_pct, ultra.severe_pct, ultra.critical_pct);
+      failures++;
+    }
+    check_budget(2850000, 1000000, 0, 0, 0, 10);       // 35% < ondemand(44%) -> batch 10
+    check_budget(2850000, 1300000, 0, 0, 4, 0);        // 45% >= ondemand, <= 4 early appex
+    check_budget(2850000, 1300000, 0, 0, 7, 3);        // 45%, trims excess above 4
+    check_budget(2850000, 1500000, 0, 0, 7, 0);        // 52% >= 50%
     // 8 GB at 15% (1.1 GB available): idle widgets go whatever their number, but an
     // interactive extension in use (a Share sheet confirming an IPA, Files reading an
     // Android folder) and the WebKit helper of the page in use stay, as on a larger host.
@@ -1092,6 +1103,21 @@ int main() {
                fg16.keep_suspended_apps, bg16.keep_suspended_apps);
         failures++;
       }
+      // Ultra-low-RAM (3 GB phone, ~2.72 GiB MemTotal): drop suspended apps under pressure,
+      // tighten daemon shedding, and skip resume swap-warming completely.
+      const auto u3_sev = proc::swap_pressure_policy(2850000, 500000, 2000000, 1000000, 0, false, 80);
+      const auto u3_mod = proc::swap_pressure_policy(2850000, 1300000, 2000000, 1400000, 0, false, 80);
+      const auto u3_bg = proc::swap_pressure_policy(2850000, 1250000, 2000000, 1500000, 35 * kSec, false, 55);
+      if (u3_sev.keep_suspended_apps != 0 || u3_sev.min_suspended_ns != 10 * kSec ||
+          u3_sev.swap_budget != 10 || !u3_sev.shed_idle_daemons || u3_sev.early_appex_limit != 2 ||
+          u3_mod.keep_suspended_apps != 1 || u3_mod.min_suspended_ns != 30 * kSec ||
+          u3_bg.keep_suspended_apps != 0 || !u3_bg.shed_idle_daemons || u3_bg.swap_budget != 8 ||
+          proc::resume_warm_max_bytes(2850000) != 0 ||
+          proc::resume_warm_max_bytes(5585000) != (64ULL << 20) ||
+          proc::resume_warm_max_bytes(7800000) != (128ULL << 20)) {
+        printf("swap_pressure_policy/resume_warm(3 GB): FAILED\n");
+        failures++;
+      }
       if (!proc::is_protected_daemon("/usr/libexec/idroid-location") ||
           !proc::is_protected_daemon("/usr/libexec/idroid-cellular") ||
           !proc::is_protected_daemon("/usr/libexec/idroid-anisette") ||
@@ -1174,13 +1200,20 @@ int main() {
         const auto low_fg = proc::idle_exit_policy(65 * kSec, 0, 70, false, 5585000);
         const auto low_bg = proc::idle_exit_policy(65 * kSec, 20 * kSec, 55, false, 5585000);
         const auto hi_fg = proc::idle_exit_policy(120 * kSec, 0, 120, false, 7800000);
+        // Ultra-low-RAM (3 GB phone): 40 s boot grace, lower proc thresholds, budget 6.
+        const auto u3_boot = proc::idle_exit_policy(35 * kSec, 0, 120, false, 2850000);
+        const auto u3_fg = proc::idle_exit_policy(45 * kSec, 0, 50, false, 2850000);
+        const auto u3_bg = proc::idle_exit_policy(45 * kSec, 20 * kSec, 40, false, 2850000);
         if (mac_iep.budget != 0 || boot_iep.budget != 0 || lean_iep.budget != 0 ||
             fg_iep.budget != 2 || fg_iep.min_idle_ns != 120 * kSec ||
             bg_iep.budget != 3 || bg_iep.min_idle_ns != 30 * kSec ||
             low_boot.budget != 0 ||
             low_fg.budget != 4 || low_fg.min_idle_ns != 45 * kSec ||
             low_bg.budget != 4 || low_bg.min_idle_ns != 20 * kSec ||
-            hi_fg.budget != 2 || hi_fg.min_idle_ns != 120 * kSec) {
+            hi_fg.budget != 2 || hi_fg.min_idle_ns != 120 * kSec ||
+            u3_boot.budget != 0 ||
+            u3_fg.budget != 6 || u3_fg.min_idle_ns != 30 * kSec ||
+            u3_bg.budget != 6 || u3_bg.min_idle_ns != 15 * kSec) {
           printf("idle_exit_policy: FAILED\n");
           failures++;
         }
