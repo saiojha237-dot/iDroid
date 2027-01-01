@@ -83,8 +83,8 @@ jobs:
              "$U/assets/daemons/idroid-status-bar.dylib" build/guest-installer/
           cp "$U/assets/daemons-mac/idroid-mac-input" build/guest-installer/
           cp -R "$U/assets/share" build/guest-installer/
-          cp "$U/assets/daemons-mac/idroid-dns" build/guest-dns/
-          cp "$U/assets/daemons-mac/idroid-location" build/guest-location/
+          cp "$U/assets/daemons-mac/idroid-dns" build/guest-dns/idroid-dns-mac
+          cp "$U/assets/daemons-mac/idroid-location" build/guest-location/idroid-location-mac
           cp "$U/assets/hooks-ios/launchdhook-idroid.dylib" "$U/assets/hooks-ios/SystemHook-idroid.dylib" build/guest-hooks/ios/
           cp "$U/assets/hooks-tvos/launchdhook-idroid.dylib" "$U/assets/hooks-tvos/SystemHook-idroid.dylib" build/guest-hooks/tvos/
           cp "$U/assets/native-clock-phone/idroid-stopwatch.dylib" build/guest-stopwatch/native-clock-phone/
